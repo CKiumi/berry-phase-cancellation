@@ -1,34 +1,20 @@
-"""Figure 1: Entangled spiral Heisenberg chain -- small-runtime accuracy and cascade.
+"""Figure 1: Berry-phase estimation on the four-site spiral Heisenberg chain.
 
-One consistent randomization parameter set for the whole figure: bump window
-``lambda = 0.6``, Richardson ratio ``alpha = 1.7``.
+Parameters: open boundaries, J = B0 = 1, bump window lambda = 0.6,
+Richardson ratio alpha = 1.7, and random seed 0.
 
-(a) Berry phase (canonical mod-2pi window) vs cone angle at a small runtime
-``T = 20``: the exact closed-form reference ``2*pi*<S^z_tot>`` (wrapped, with the
-branch discontinuity cut), the runtime-scaling reconstruction shown as raw values
-modulo 2pi (its error exceeds pi at this runtime), the forward-reverse estimate
-(mod pi, branch nearer the analytic value), and the 1- and 2-fold Richardson +
-bump estimates, each the mean of ``N = 10`` randomly sampled runtimes with
-``+-2`` s.e.m. error bars from the same shots.  ``T = 20`` keeps the *entire*
-angle sweep -- including the deepest-gap endpoints (``theta/pi ~ 0.2, 0.8``,
-``Delta ~ 0.11``) -- inside the adiabatic window ``T*Delta >~ 2``, so the
-2-Richardson estimate tracks the curve everywhere; at smaller ``T`` those
-endpoints fall into the non-adiabatic regime where the extrapolation overshoots.
-No Theorem-3 band: for this entangled model the closed-form norm constant
-``|Hdot(0)|^2/Delta(0)^4`` overestimates the actual fluctuation by 2-4 orders of
-magnitude (it replaces every level gap by ``Delta(0)`` and the ground-state
-couplings by the operator norm).
+(a) Cone-angle sweep at T = 30 with 30 angles in [0.15*pi, 0.85*pi].
+Randomized estimates use five equal-width strata and ten independent repeats;
+error bars are single-estimate standard deviations. Overlap amplitudes are
+computed exactly. Forward-reverse and Richardson estimates use the analytic
+reference to resolve their mod-pi branches; runtime scaling uses raw outputs.
 
-(b) Error-cancellation cascade vs runtime at ``theta = 0.39 pi`` (``Delta = 0.36``),
-chosen over a theta-sweep as the angle where the 2-Richardson + bump curve holds
-its ``T^-6`` slope most smoothly at the shared ``lambda = 0.6`` (the maximally
-symmetric angle ``theta = pi/2`` is excluded: there the forward-reverse error
-vanishes identically, so the whole cascade collapses to machine precision and
-shows no scaling).
+(b) An illustrative cancellation cascade at theta = 0.39*pi (gap about 0.36),
+with 22 runtimes in [20, 200]. Randomized biases are deterministic quadratures
+of the signed phase error. Grey lines indicate reference powers; finite-window
+oscillations depend on the cone angle and runtime interval.
 
-The expensive evolutions are parallelized over all cores and cached in
-cache/fig1.npz: rerunning with unchanged physics parameters (e.g. after a
-styling change) replots instantly from the cache.
+Results are cached in cache/fig1.npz and matched against PARAMS.
 """
 
 import sys
@@ -61,10 +47,10 @@ from berry_cancellation.reference import wrap_to_pi, wrap_to_half_pi
 N, J, B0 = 4, 1.0, 1.0
 # One randomization parameter set for both panels.
 LAM, ALPHA = 0.6, 1.7
-# Panel (a): small-runtime Berry-phase check. T = 20 keeps the whole sweep
-# (deepest gap ~ 0.11) inside the adiabatic window T*Delta >~ 2; N = 10 shots keep
-# the +-2 s.e.m. bars visible.
-TCHK = 20.0
+# Panel (a): small-runtime Berry-phase check. T = 30 keeps the whole sweep
+# (deepest gap ~ 0.11) at T*Delta >~ 3.3, where the 2-Richardson estimate is on the
+# curve everywhere; N = 5 stratified runtimes per estimate.
+TCHK = 30.0
 N_THETA = 30
 THETA_LO, THETA_HI = 0.15 * np.pi, 0.85 * np.pi
 # Panel (b) cascade angle: theta = 0.39 pi gives the cleanest cascade over a
@@ -72,23 +58,36 @@ THETA_LO, THETA_HI = 0.15 * np.pi, 0.85 * np.pi
 # smallest log-residual (gap Delta = 0.36).
 THETA_C = 0.39 * np.pi
 T_MIN, T_MAX, N_T = 20.0, 200.0, 22
-N_SHOTS, SEED = 10, 0
+N_SHOTS, SEED = 5, 0             # stratified runtimes per estimate (N in the paper)
+R_REP = 10                       # independent stratified estimates per angle (for the +-1 sigma bar)
 PARAMS = dict(N=N, J=J, B0=B0, lam=LAM, alpha=ALPHA, tchk=TCHK, n_theta=N_THETA,
-              n_shots=N_SHOTS, seed=SEED, rs_alpha="hmax-scale",
-              panel_a="rs+fr+1r+2r-10shot", theta_lo=THETA_LO, theta_hi=THETA_HI,
+              n_shots=N_SHOTS, n_rep=R_REP, seed=SEED, rs_alpha="hmax-scale",
+              panel_a="rs+fr+1r+2r-stratified", theta_lo=THETA_LO, theta_hi=THETA_HI,
               theta_c=THETA_C, t_min=T_MIN, t_max=T_MAX, n_t=N_T)
 CACHE = HERE / "cache" / "fig1.npz"
 
 
-def sample_bump(n, lam, rng):
-    "Draw n runtime factors X from the C-infinity bump density on [1-lam, 1+lam]."
+def sample_bump_stratified(n, lam, rng):
+    """Stratified draw: one X per equal-width stratum of [1-lam, 1+lam]; returns (X, p).
+
+    The window is cut into ``n`` intervals of equal width, ``p[j]`` is the bump mass
+    of interval j and ``X[j]`` is drawn from the bump density conditioned on it, so
+    that ``sum_j p[j] f(X[j])`` is unbiased for ``E_X[f]``.
+    """
     ug = np.linspace(-1.0, 1.0, 4001)
     pdf = np.zeros_like(ug)
     ins = np.abs(ug) < 1.0
     pdf[ins] = np.exp(-1.0 / (1.0 - ug[ins] ** 2))
-    cdf = np.concatenate([[0.0], np.cumsum(0.5 * (pdf[1:] + pdf[:-1]) * np.diff(ug))])
-    cdf /= cdf[-1]
-    return 1.0 + lam * np.interp(rng.random(n), cdf, ug)
+    edges = np.linspace(-1.0, 1.0, n + 1)
+    X = np.empty(n)
+    p = np.empty(n)
+    for j in range(n):
+        m = (ug >= edges[j]) & (ug <= edges[j + 1])
+        u, w = ug[m], pdf[m]
+        cdf = np.concatenate([[0.0], np.cumsum(0.5 * (w[1:] + w[:-1]) * np.diff(u))])
+        p[j] = cdf[-1]
+        X[j] = 1.0 + lam * np.interp(rng.random() * cdf[-1], cdf, u)
+    return X, p / p.sum()
 
 
 def cached_compute(path, params, fn):
@@ -118,7 +117,12 @@ def compute():
         fut_fr = [ex.submit(_theta_B_forward_reverse, m, np.array([TCHK]),
                             default_steps(TCHK)) for m in models]
         rng = np.random.default_rng(SEED)
-        shots = [TCHK * sample_bump(N_SHOTS, LAM, rng) for _ in models]
+        # R_REP independent stratified draws per angle, each N_SHOTS runtimes
+        # (one per equal-width stratum) with weights p; all evaluated in one batch.
+        draws = [[sample_bump_stratified(N_SHOTS, LAM, rng) for _ in range(R_REP)]
+                 for _ in models]
+        shots = [TCHK * np.concatenate([X for X, _ in dr]) for dr in draws]
+        weights = [np.array([p for _, p in dr]) for dr in draws]   # (R_REP, N_SHOTS)
         fut_2r = [ex.submit(_recursive_richardson_error, m, r, ALPHA, 2,
                             default_steps(ALPHA**2 * r.max()))
                   for m, r in zip(models, shots)]
@@ -136,8 +140,11 @@ def compute():
                            alpha=ALPHA, lam=LAM, levels=2, dist="bump") for t in T]
         rs_raw = np.array([f.result() for f in fut_rs])
         fr_raw = np.array([f.result()[0] for f in fut_fr])
-        mc_err = np.array([f.result() for f in fut_2r])   # (N_THETA, N_SHOTS) signed errors
-        mc1_err = np.array([f.result() for f in fut_1r])
+        # Stratified estimates: sum_j p_j err_j per draw -> (N_THETA, R_REP) signed errors.
+        mc_err = np.array([np.sum(w * f.result().reshape(R_REP, N_SHOTS), axis=1)
+                           for f, w in zip(fut_2r, weights)])
+        mc1_err = np.array([np.sum(w * f.result().reshape(R_REP, N_SHOTS), axis=1)
+                            for f, w in zip(fut_1r, weights)])
         e_rs = np.abs(wrap_to_pi(np.array([f.result() for f in fut_rsb]) - model.berry_phase))
         e_fr = np.concatenate([f.result() for f in fut_f])
         e_b1 = np.concatenate([f.result() for f in fut_1])
@@ -156,12 +163,12 @@ def main():
     thetas, analytic, T = d["thetas"], d["analytic"], d["T"]
     est_rs = analytic + wrap_to_pi(d["rs_raw"] - analytic)          # theta_B mod 2 pi
     est_fr = analytic + wrap_to_half_pi(d["fr_raw"] - analytic)     # theta_B mod pi
-    est_2r = analytic + d["mc_err"].mean(axis=1)                    # 10-shot mean (mod pi)
+    est_2r = analytic + d["mc_err"].mean(axis=1)                    # mean of R_REP stratified estimates (mod pi)
     est_1r = analytic + d["mc1_err"].mean(axis=1)
     ihard = int(np.argmin(d["gaps"]))
     print(f"  T={TCHK:.0f}: runtime-scaling median dev={np.median(np.abs(est_rs - analytic)):.1e}, "
           f"FR median dev={np.median(np.abs(est_fr - analytic)):.1e}, "
-          f"2R+bump {N_SHOTS}-shot median dev={np.median(np.abs(est_2r - analytic)):.1e}")
+          f"2R+bump (N={N_SHOTS} stratified) median dev={np.median(np.abs(est_2r - analytic)):.1e}")
     print(f"  deepest-gap angle theta/pi={thetas[ihard]/np.pi:.2f} (gap={d['gaps'][ihard]:.3f}): "
           f"2R dev={np.abs(est_2r-analytic)[ihard]:.1e}")
     print(f"  gap range over sweep: [{d['gaps'].min():.3f}, {d['gaps'].max():.3f}]")
@@ -180,15 +187,15 @@ def main():
     axA.plot(thetas, d["rs_raw"] % twopi, "o", ms=6, color="C0",
              label="runtime scaling")
     axA.plot(thetas, est_fr % twopi, "s", ms=6, color="C1", label=r"forward--reverse")
-    sem1 = d["mc1_err"].std(axis=1, ddof=1) / np.sqrt(N_SHOTS)
-    axA.errorbar(thetas, est_1r % twopi, yerr=2 * sem1, fmt="^", ms=6, color="C2",
+    sig1 = d["mc1_err"].std(axis=1, ddof=1)      # +-1 sigma of a single stratified estimate
+    axA.errorbar(thetas, est_1r % twopi, yerr=sig1, fmt="^", ms=6, color="C2",
                  capsize=3, lw=1.2,
-                 label=rf"1 Richardson + bump ({N_SHOTS}-shot mean $\pm2\,$s.e.m.)")
-    sem = d["mc_err"].std(axis=1, ddof=1) / np.sqrt(N_SHOTS)
-    axA.errorbar(thetas, est_2r % twopi, yerr=2 * sem, fmt="D", ms=6, color="C3",
+                 label=rf"1 Richardson + bump ({N_SHOTS} stratified runtimes, $\pm1\sigma$)")
+    sig = d["mc_err"].std(axis=1, ddof=1)
+    axA.errorbar(thetas, est_2r % twopi, yerr=sig, fmt="D", ms=6, color="C3",
                  capsize=3, lw=1.2,
-                 label=rf"2 Richardson + bump ({N_SHOTS}-shot mean $\pm2\,$s.e.m.)")
-    print(f"  empirical 2*SEM range: [{2*sem.min():.1e}, {2*sem.max():.1e}] rad")
+                 label=rf"2 Richardson + bump ({N_SHOTS} stratified runtimes, $\pm1\sigma$)")
+    print(f"  single-estimate 1-sigma range (2R): [{sig.min():.1e}, {sig.max():.1e}] rad")
     axA.set_ylim(0, twopi)
     axA.set_yticks([0, np.pi/2, np.pi, 3*np.pi/2, twopi],
                    [r"$0$", r"$\pi/2$", r"$\pi$", r"$3\pi/2$", r"$2\pi$"])

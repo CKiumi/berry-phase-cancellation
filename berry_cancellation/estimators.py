@@ -6,7 +6,7 @@ return their errors against the exact Berry phase:
 
 1. ``single_phase_error`` -- the single-evolution phase error ``phi``, the term
    the protocol is designed to remove.  Leading order ``O(T^{-1})``.
-2. ``forward_reverse_error`` -- averaging the forward and reverse eigenphases
+2. ``forward_reverse_error`` -- averaging the forward and reverse overlap phases
    cancels the dynamical phase and the leading ``O(T^{-1})`` term, leaving
    ``O(T^{-2})`` (with an oscillatory part).
 3. ``richardson_error`` -- a two-runtime Richardson extrapolant removes the
@@ -41,7 +41,7 @@ def default_steps(T_max: float) -> int:
 def single_phase_error(model, T, steps=None):
     r"""Single-evolution phase error ``|phi|``, expected ``~ O(T^{-1})``.
 
-    The forward eigenphase is ``arg z_fwd = -theta_D + theta_B + phi``.  Granting
+    The forward overlap phase is ``arg z_fwd = -theta_D + theta_B + phi``.  Granting
     exact knowledge of ``theta_D`` and ``theta_B``, the residual is the phase
     error ``phi`` itself.
     """
@@ -59,7 +59,7 @@ def runtime_scaling_theta_B(model, T, frac=0.5, steps=None):
     Two forward adiabatic evolutions of the *same* loop are compared at runtimes
     ``T`` and ``alpha T`` (``alpha > 1``).  The Berry phase is runtime-independent
     while the dynamical phase scales linearly, ``theta_D -> alpha theta_D``, so the
-    two survival-amplitude eigenphases
+    two survival-amplitude phases
 
         phi(T)      = theta_B - theta_D            (mod 2 pi),
         phi(alpha T)= theta_B - alpha theta_D      (mod 2 pi)

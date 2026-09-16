@@ -16,8 +16,8 @@ Because every site's azimuth advances by the same 2 pi s, the loop is the rigid
 global rotation R(s) = exp(-i 2 pi s S^z_tot), i.e. H(s) = R(s) H(0) R(s)^dagger.
 This has two convenient consequences used below:
 
-  * the Berry phase is exactly theta_B = 2 pi <S^z_tot>_0 (ground-state
-    magnetization), and
+  * the Berry phase is exactly theta_B = 2 pi <S^z_tot>_0 - N pi (mod 2 pi), including
+    the endpoint phase R(1) = (-1)^N I, and
   * in the co-rotating frame the generator is time-independent, so the loop
     propagator is a single matrix exponential (no time-ordering / integrator):
         U_T(1)      = R(1) exp(-i (T H(0) - 2 pi S^z_tot)),
@@ -88,9 +88,11 @@ class SpiralHeisenbergChain:
 
     @property
     def berry_phase(self) -> float:
-        """Analytic Berry phase ``theta_B = 2 pi <S^z_tot>_0`` (wrapped)."""
+        """Berry phase including the endpoint phase: ``2 pi <Sz> - N pi``."""
         m0 = np.real(self.psi0.conj() @ self.Sz_tot @ self.psi0)
-        return float(wrap_to_pi(2.0 * np.pi * m0))
+        # R(1) = (-1)^N I: the rotating eigenvector is antiperiodic for odd N.
+        # Only parity matters modulo 2*pi; even-N reference values stay unchanged.
+        return float(wrap_to_pi(2.0 * np.pi * m0 - (self.N % 2) * np.pi))
 
     def ground_energy(self, s: float) -> float:
         """Ground-state energy (constant along the isospectral loop)."""

@@ -21,11 +21,21 @@ def _slope(T, y):
 
 
 def test_wilson_matches_analytic_berry_phase():
-    # Berry phase is defined mod 2*pi; Wilson wraps to (-pi, pi].
+    # Berry phase is defined mod 2*pi; Wilson wraps to [-pi, pi).
     for theta0 in [0.2 * np.pi, 0.4 * np.pi, 0.7 * np.pi]:
         m = SpinHalfLoop(theta0=theta0)
         diff = (berry_phase_wilson(m) - m.berry_phase + np.pi) % (2 * np.pi) - np.pi
         assert abs(diff) < 1e-5
+
+
+@pytest.mark.parametrize("n_sites", [1, 3, 4])
+def test_chain_berry_phase_includes_endpoint_phase(n_sites):
+    """Wilson closure checks the spinor sign for both odd and even chains."""
+    from berry_cancellation.manybody import SpiralHeisenbergChain
+    m = SpiralHeisenbergChain(N=n_sites, theta=0.4 * np.pi)
+    wilson = berry_phase_wilson(m, n_points=2000)
+    diff = (wilson - m.berry_phase + np.pi) % (2 * np.pi) - np.pi
+    assert abs(diff) < 1e-5
 
 
 def test_propagator_unitary():

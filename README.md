@@ -16,7 +16,7 @@ the numerics behind all three figures of the paper.
 | estimator | leading error |
 |---|---|
 | single evolution | `O(T⁻¹)` |
-| forward–reverse (averages `±H`) | `O(T⁻²)`, oscillatory |
+| forward–reverse (averages `±H`) | `O(T⁻²)`, with non-oscillatory and oscillatory terms |
 | + `r`-fold Richardson extrapolation | removes non-oscillatory `T⁻²,…,T⁻²ʳ` |
 | + runtime randomization (`C^∞` bump) | bias `O(T⁻²⁽ʳ⁺¹⁾)` |
 
@@ -28,15 +28,17 @@ notes are in `paper/README.md`):
 
 - **Fig. 1** (`paper/fig1.py`) — the cancellation cascade on a genuinely
   entangled many-qubit loop: a four-site Heisenberg chain in a spiral rotating
-  field. Berry phase vs cone angle at small runtime `T = 20`, and the
+  field. Berry phase vs cone angle at small runtime `T = 30`, and the
   `T⁻¹ → T⁻² → T⁻⁴ → T⁻⁶` cascade vs runtime.
 - **Fig. 2** (`paper/fig2.py`) — the analytic error bounds, and *which*
   spectral gap controls each stage, on a non-isospectral spin-1/2 loop
   (endpoint gap vs interior minimum gap; a priori Theorem-3 constant, nothing
   fitted).
 - **Fig. 3** (`paper/fig3.py`) — the end-to-end Hadamard-test Berry-phase
-  algorithm on the same many-body loop, including projective (±1) measurement
-  shot noise and the integer-ladder coarse branch lift
+  algorithm on the same many-body loop: stratified runtimes (one per
+  equal-width stratum of the bump window), `S` projective (±1) Hadamard shots
+  per real/imaginary part at every Richardson node, per-runtime phases and
+  Richardson combination, and the integer-ladder coarse branch lift
   `−2Φ(T₁) + 5Φ(2T₁) − 2Φ(4T₁) (mod 2π)`.
 
 ## Layout
@@ -45,7 +47,7 @@ notes are in `paper/README.md`):
 berry_cancellation/
   hamiltonians.py   spin-1/2 loop model (optionally non-isospectral), analytic θ_B
   manybody.py       spiral Heisenberg chain: exact rotating-frame propagator,
-                    closed-form θ_B = 2π⟨S^z_tot⟩₀
+                    closed-form θ_B = 2π⟨S^z_tot⟩₀ − Nπ (mod 2π)
   evolution.py      batched closed-form 4th-order Magnus propagator (2×2), plus
                     dispatch to a model's own exact amplitudes
   reference.py      Wilson-loop Berry phase, dynamical phase, angle wrapping
@@ -74,7 +76,9 @@ uv run pytest                   # physics checks: references + scaling slopes
 Each figure script caches its expensive evolutions in `paper/cache/figN.npz`,
 keyed by the `PARAMS` dict at the top of the script: rerunning with unchanged
 physics parameters replots from the cache in about a second, while any
-parameter change triggers a full recompute (parallelized over all cores).
+parameter change triggers a full recompute. Cache keys do not track source-code
+changes: move the relevant cache file aside before recomputing after changing
+the physics implementation. Computation uses worker processes.
 Figure fonts match the paper (Computer Modern via `text.usetex`), which
 requires a LaTeX installation.
 

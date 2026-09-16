@@ -1,42 +1,26 @@
-"""Figure 3: End-to-end simulation of the Hadamard-test Berry-phase algorithm.
+"""Figure 3: Hadamard-test Berry-phase estimation with branch lifting.
 
-Runs on the *same problem as Fig. 1* -- the entangled spiral Heisenberg chain
-(N = 4, J = 1, B0 = 1) with identical conditions (base runtime T = 20, bump
-window lambda = 0.6, Richardson ratio alpha = 1.7, 30-angle sweep) -- but now
-simulates the full sampling-based algorithm of Sec. VI.B, in the smoother variant
-allowed by Remark 1 (two Richardson levels + C-infinity bump runtime
-randomization), *including* projective measurement shot noise -- unlike Figs. 1
-and 2, where the interference amplitudes are evaluated exactly.
+The four-site open spiral Heisenberg chain uses J = B0 = 1, T = 30,
+lambda = 0.6, alpha = 1.7, and the same 30-angle sweep as Figure 1.
+All input states are exact ground states.
 
-Pipeline per estimate:
-  1. Coarse branch resolution: the integer-ladder branch lift of Sec. VI.B,
-     Theta_I = -2*phi(T1) + 5*phi(2 T1) - 2*phi(4 T1) (mod 2pi) = theta_B +
-     O(T1^-2).  Integer coefficients cancel the dynamical phase (and the leading
-     1/T adiabatic term) with no unwrapping and no T*H_max amplification.  The
-     coarse base runtime is additionally bump-randomized (N_COARSE samples, each
-     from M_COARSE Hadamard shots per ladder node): averaging the ladder output
-     over runtimes suppresses its oscillatory residual, resolving every branch at
-     a smaller T1 (= 15) than the fixed-runtime ladder (~20) on this many-body loop.
-  2. For each trial j = 1..N: draw X_j from the C-infinity bump density on
-     [1-lam, 1+lam] (inverse-CDF on the grid), T_j = T X_j.
-  3. Single-shot Hadamard estimates z_hat = b_re + i b_im (b = +-1) for the
-     six propagators U and U_hat at T_j, alpha T_j, alpha^2 T_j
-     -- 12 measurement shots per trial.
-  4. Forward-reverse interference signals at the three runtime scales:
-     W_l = mean_j z_hat_f(alpha^l T_j) z_hat_r(alpha^l T_j) (the dynamical
-     phase cancels sample-by-sample in the product, and the two measurements
-     are independent, so W_l is unbiased for E_X[z_f z_r]);
-     theta_tilde_l = arg(W_l)/2 (mod pi), lifted to the pi-interval centered
-     at the coarse estimate.
-  5. Two-fold Richardson: theta_hat = sum_l w_{2,l} theta_tilde_l^lift, mod 2pi.
+Each estimate first resolves the mod-2pi branch using the integer combination
+-2*phi(T1) + 5*phi(2*T1) - 2*phi(4*T1), where phi is the forward overlap phase.
+T1 = 15 is bump-randomized over 128 samples, with 200 Hadamard shots for each
+real and imaginary component at each of the three nodes. The resulting
+integer phases are combined by a circular mean.
 
-Full pipeline vs cone angle in the canonical mod-2pi window: the plotted point is
-the mean of R_A independent algorithm runs (N trials each), and the error bar is
-the +-1 sigma spread of a single run.  The estimates lie on the analytic curve.
+The fine estimate uses five equal-width runtime strata and two Richardson
+levels. At each node, forward and reverse real and imaginary overlaps each
+use ten Hadamard shots. Their product phase is lifted onto the coarse branch,
+then Richardson extrapolation and the weighted average over strata are applied.
+Phases are extracted before averaging over runtimes.
 
-The exact amplitudes are precomputed once on a fine runtime grid (the Monte
-Carlo then only draws grid indices and measurement bits), parallelized over
-angles and cached in cache/fig3.npz.
+Per run, coarse and fine estimates use 153600 and 600 Hadamard shots,
+respectively. Plotted points average 24 independent runs; error bars show the
+standard deviation of a single run, including shot noise and runtime sampling.
+Exact amplitudes are precomputed on a 2048-point runtime grid. Results are
+cached in cache/fig3.npz and matched against PARAMS.
 """
 
 import sys
@@ -66,30 +50,25 @@ from berry_cancellation.reference import wrap_to_pi
 # Same problem as Fig. 1: the entangled spiral Heisenberg chain, same conditions.
 N, J, B0 = 4, 1.0, 1.0
 LAM, ALPHA = 0.6, 1.7
-T = 20.0
+T = 30.0
 N_THETA = 30
 THETA_C = 0.4 * np.pi
 K_GRID = 2048                    # runtime-grid points for the exact amplitudes
-N_A = 200                        # randomized trials per algorithm run
+N_STRATA = 5                     # stratified runtimes per algorithm run (N in the paper)
+S_SHOTS = 10                     # Hadamard shots per real/imag part per node (S in the paper)
 R_A = 24                         # independent runs per angle (for the +-1 sigma bar)
-# Coarse branch resolution via the integer-ladder of Sec. VI.B (Eq. (55) instance
-# p = 1): Theta_I = -2*phi(T1) + 5*phi(2 T1) - 2*phi(4 T1)  (mod 2pi) = theta_B +
-# O(T1^-2).  Integer coefficients cancel the dynamical phase and the leading 1/T
-# adiabatic term with NO unwrapping and NO T*H_max amplification (noise multiplier
-# sqrt(33)), so the branch is resolved reliably at a small T1 -- unlike the
-# nearby-runtime runtime-scaling step, whose 1/(alpha-1) = 2 T1 H_max/pi blow-up
-# fails at the deepest-gap angles of this many-body loop.
+# Integer coefficients cancel the dynamical and leading 1/T bulk phase terms.
+# Independent, equal-variance node phase errors have noise multiplier sqrt(33).
 COARSE_RATIOS = np.array([1.0, 2.0, 4.0])
 COARSE_COEFFS = np.array([-2.0, 5.0, -2.0])
-# The coarse base runtime is itself bump-randomized (same window lambda): averaging
-# the ladder output over runtimes suppresses its oscillatory O(T1^-2) residual,
-# which lets T1 drop from ~20 (fixed) to 15 while still resolving every branch.
+# Average the integer-ladder phases over bump-randomized coarse runtimes.
 T1 = 15.0
 N_COARSE, M_COARSE = 128, 200   # randomized coarse samples, Hadamard shots per sample-node
 SEED = 0
 PARAMS = dict(model="spiral-heisenberg", N=N, J=J, B0=B0,
               lam=LAM, alpha=ALPHA, t=T, n_theta=N_THETA,
-              est="2R+bump", k_grid=K_GRID, n_a=N_A, r_a=R_A,
+              est="2R+bump-stratified", k_grid=K_GRID, n_strata=N_STRATA,
+              s_shots=S_SHOTS, r_a=R_A,
               coarse="integer-ladder-124-randomized", t1=T1,
               n_coarse=N_COARSE, m_coarse=M_COARSE, seed=SEED)
 CACHE = HERE / "cache" / "fig3.npz"
@@ -129,16 +108,6 @@ def amplitude_grid(model):
     return (zs, zc)
 
 
-def hadamard_bits(z, n, rng):
-    "n single-shot Hadamard estimates b_re + i b_im (b = +-1) of amplitude(s) z."
-    z = np.asarray(z)
-    p_re = np.clip((1.0 + z.real) / 2.0, 0.0, 1.0)
-    p_im = np.clip((1.0 + z.imag) / 2.0, 0.0, 1.0)
-    b_re = 2.0 * (rng.random(n) < p_re) - 1.0
-    b_im = 2.0 * (rng.random(n) < p_im) - 1.0
-    return b_re + 1j * b_im
-
-
 def hadamard_mean(z, m, rng):
     "Per-element mean of m single-shot Hadamard estimates; z shape (K,) -> (K,)."
     z = np.asarray(z)
@@ -163,7 +132,7 @@ def lift(x_mod_pi, center):
 
 
 def richardson_weights(m, alpha):
-    "Recursive-Richardson weights w_{m,l} (paper Eq. (19))."
+    "Recursive-Richardson weights w_{m,l}."
     x = alpha ** (-2.0 * np.arange(m + 1))
     w = np.empty(m + 1)
     for l in range(m + 1):
@@ -184,20 +153,46 @@ def bump_indices(n, rng):
     return np.searchsorted(_CDF, rng.random(n))
 
 
+# Equal-width strata of [1-lam, 1+lam] (grid blocks of equal size): stratum weights
+# p_j = bump mass of I_j, and the conditional CDF of the bump within each block.
+_EDGES = np.linspace(0, K_GRID, N_STRATA + 1).astype(int)
+_P_STRATA = np.array([_PDF[a:b].sum() for a, b in zip(_EDGES[:-1], _EDGES[1:])])
+_P_STRATA /= _P_STRATA.sum()
+_CDF_STRATA = [np.cumsum(_PDF[a:b]) / _PDF[a:b].sum()
+               for a, b in zip(_EDGES[:-1], _EDGES[1:])]
+
+
+def stratified_bump_indices(rng):
+    """One grid index per stratum, X_j ~ bump conditioned on I_j; returns (idx, p).
+
+    ``idx[j]`` is the sampled grid index in stratum j and ``p[j]`` = mu(I_j) the
+    weight of that stratum, so that sum_j p[j] f(X_j) is unbiased for E_X[f].
+    """
+    idx = np.array([a + np.searchsorted(c, rng.random())
+                    for a, c in zip(_EDGES[:-1], _CDF_STRATA)])
+    return idx, _P_STRATA
+
+
 W2 = richardson_weights(2, ALPHA)
 
 
-def run_pipeline(grid, n_trials, rng):
-    "One full estimate: coarse + N randomized Hadamard trials + 2-fold Richardson."
+def run_pipeline(grid, rng):
+    """One full estimate: coarse lift + stratified runtimes + per-runtime Richardson.
+
+    For every stratum j and Richardson node l the forward and reverse overlaps are
+    estimated from S_SHOTS shots each (real and imaginary parts), the node phase
+    arg(z_f z_r)/2 is lifted onto the coarse branch, the two-fold Richardson
+    combination is formed per runtime, and the strata are averaged with weights p_j.
+    """
     zs, zc = grid
     coarse = coarse_estimate(zc, rng)
-    idx = bump_indices(n_trials, rng)                 # X_j ~ bump (grid-sampled)
-    theta = 0.0
+    idx, p = stratified_bump_indices(rng)             # one X_j per stratum
+    Theta = np.zeros(N_STRATA)                        # Richardson combination per runtime
     for l, (zf_l, zr_l) in enumerate(zs):
-        W_l = np.mean(hadamard_bits(zf_l[idx], n_trials, rng)
-                      * hadamard_bits(zr_l[idx], n_trials, rng))
-        theta += W2[l] * lift(np.angle(W_l) / 2.0, coarse)
-    return theta                                      # compare mod 2 pi
+        zf = hadamard_mean(zf_l[idx], S_SHOTS, rng)   # S shots for Re, S for Im
+        zr = hadamard_mean(zr_l[idx], S_SHOTS, rng)
+        Theta += W2[l] * lift(np.angle(zf * zr) / 2.0, coarse)
+    return float(np.sum(p * Theta))                   # compare mod 2 pi
 
 
 def compute():
@@ -216,7 +211,7 @@ def compute():
     est_mean = np.empty(N_THETA)
     est_std = np.empty(N_THETA)
     for i, g in enumerate(grids):
-        runs = np.array([run_pipeline(g, N_A, rng) for _ in range(R_A)])
+        runs = np.array([run_pipeline(g, rng) for _ in range(R_A)])
         centered = analytic[i] + wrap_to_pi(runs - analytic[i])   # common branch
         est_mean[i] = centered.mean()
         est_std[i] = centered.std(ddof=1)
@@ -230,7 +225,8 @@ def main():
     twopi = 2.0 * np.pi
 
     dev = np.abs(wrap_to_pi(d["est_mean"] - analytic))
-    print(f"  N={N_A} trials/run, {R_A} runs/angle: mean-dev median={np.median(dev):.2e}, "
+    print(f"  N={N_STRATA} stratified runtimes x S={S_SHOTS} shots/run, {R_A} runs/angle: "
+          f"mean-dev median={np.median(dev):.2e}, "
           f"max={dev.max():.2e} rad; median 1-sigma={np.median(d['est_std']):.2e} rad")
 
     fig, (axA, axG) = plt.subplots(
@@ -249,13 +245,13 @@ def main():
     axA.errorbar(thetas, d["est_mean"] % twopi, yerr=d["est_std"], fmt="D", ms=6,
                  color="C3", capsize=3, lw=1.2,
                  label="Hadamard-test algorithm\n"
-                       rf"($N={N_A:d}$ trials, $\pm1\sigma$)")
+                       rf"({N_STRATA:d} stratified runtimes $\times$ {S_SHOTS:d} shots, $\pm1\sigma$)")
     axA.set_ylim(0, twopi)
     axA.set_yticks([0, np.pi/2, np.pi, 3*np.pi/2, twopi],
                    [r"$0$", r"$\pi/2$", r"$\pi$", r"$3\pi/2$", r"$2\pi$"])
     axA.set_ylabel(r"Berry phase $\theta_B$ mod $2\pi$  (rad)")
     axA.set_title(rf"Hadamard-test algorithm: spiral Heisenberg chain "
-                  rf"($N={N}$, $T={T:.0f}$)")
+                  rf"($L={N}$ sites, $T={T:.0f}$)")
     axA.legend(fontsize=11, loc="lower left", frameon=True, framealpha=0.9,
                edgecolor="0.8", fancybox=False)
     axA.grid(True, alpha=0.2)

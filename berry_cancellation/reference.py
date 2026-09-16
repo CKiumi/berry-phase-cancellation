@@ -21,7 +21,7 @@ def berry_phase_wilson(model, n_points: int = 4000) -> float:
     Berry connection ``a = i <psi|psi'>``, the product of consecutive overlaps
     around the closed loop equals ``exp(-i theta_B)``.  The arbitrary per-point
     phases of the eigenvectors cancel telescopically, so the result is gauge
-    invariant.  Returned wrapped to ``(-pi, pi]``.
+    invariant.  Returned wrapped to ``[-pi, pi)``.
     """
     s = np.linspace(0.0, 1.0, n_points, endpoint=False)
     states = [model.ground_state(si) for si in s]
@@ -39,10 +39,10 @@ def dynamical_phase(model, T: float) -> float:
 
 
 def wrap_to_pi(x):
-    """Wrap angle(s) to ``(-pi, pi]``."""
+    """Wrap angle(s) to ``[-pi, pi)``."""
     return (np.asarray(x) + np.pi) % (2.0 * np.pi) - np.pi
 
 
 def wrap_to_half_pi(x):
-    """Wrap angle(s) to ``(-pi/2, pi/2]`` (the mod-pi sector of theta_B)."""
+    """Wrap angle(s) to ``[-pi/2, pi/2)`` (the mod-pi sector of theta_B)."""
     return (np.asarray(x) + 0.5 * np.pi) % np.pi - 0.5 * np.pi
